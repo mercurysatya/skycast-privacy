@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Firebase Remote Config in-app default values.
+
+  These are the values used before any successful fetch from the Firebase
+  Console — typically on first launch or when offline.
+
+  IMPORTANT: "admob_ads_enabled" defaults to FALSE.
+  This is intentional. During the AdMob account suspension for publisher ID
+  pub-4212146603115396, all production ad traffic must remain disabled.
+
+  To enable production ads after account restoration:
+  1. Confirm account status is "Active" in the AdMob Console.
+  2. Set "admob_ads_enabled" = true in the Firebase Console.
+  3. Set AdManager.productionAdsEnabled = true in AdManager.kt.
+  4. Release a new build.
+
+  Reference: ADMOB_RESTORATION_PROCEDURE.md
+-->
+<defaultsMap>
+    <!-- Master ad kill-switch. FALSE = all production ad requests blocked. -->
+    <entry>
+        <key>admob_ads_enabled</key>
+        <value>false</value>
+    </entry>
+
+    <!-- Interstitial minimum interval between shows, in milliseconds (3 minutes). -->
+    <entry>
+        <key>admob_interstitial_interval_ms</key>
+        <value>180000</value>
+    </entry>
+
+    <!-- Maximum interstitial ads per app session. -->
+    <entry>
+        <key>admob_max_interstitials_per_session</key>
+        <value>10</value>
+    </entry>
+</defaultsMap>

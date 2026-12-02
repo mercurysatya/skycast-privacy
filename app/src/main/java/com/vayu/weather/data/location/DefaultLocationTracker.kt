@@ -34,16 +34,12 @@ class DefaultLocationTracker @Inject constructor(
         application.getSystemService(Context.LOCATION_SERVICE) as LocationManager
 
     override suspend fun getCurrentLocation(): Location? {
-        val hasAccessFineLocationPermission = ContextCompat.checkSelfPermission(
-            application,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
         val hasAccessCoarseLocationPermission = ContextCompat.checkSelfPermission(
             application,
             Manifest.permission.ACCESS_COARSE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
 
-        if (!hasAccessCoarseLocationPermission && !hasAccessFineLocationPermission) {
+        if (!hasAccessCoarseLocationPermission) {
             return null
         }
 
@@ -126,12 +122,9 @@ class DefaultLocationTracker @Inject constructor(
 
             try {
                 if (ContextCompat.checkSelfPermission(
-                        application, Manifest.permission.ACCESS_FINE_LOCATION
-                    ) == PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(
-                        application, Manifest.permission.ACCESS_COARSE_LOCATION
-                    ) == PackageManager.PERMISSION_GRANTED
+                        application, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
                 ) {
-                    locationManager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+                    locationManager.requestLocationUpdates(provider, 0L, 0f, listener, Looper.getMainLooper())
                 } else {
                     continuation.safeResume(null)
                     return@suspendCancellableCoroutine
@@ -151,13 +144,7 @@ class DefaultLocationTracker @Inject constructor(
         var best: Location? = null
         for (provider in locationManager.allProviders) {
             val candidate = runCatching {
-                if (ContextCompat.checkSelfPermission(
-                        application, Manifest.permission.ACCESS_FINE_LOCATION
-                    ) == PackageManager.PERMISSION_GRANTED ||
-                    ContextCompat.checkSelfPermission(
-                        application, Manifest.permission.ACCESS_COARSE_LOCATION
-                    ) == PackageManager.PERMISSION_GRANTED
-                ) {
+                if (ContextCompat.checkSelfPermission(application, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
                     locationManager.getLastKnownLocation(provider)
                 } else null
             }.getOrNull() ?: continue

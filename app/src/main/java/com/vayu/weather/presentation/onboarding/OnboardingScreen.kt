@@ -92,7 +92,7 @@ fun OnboardingScreen(
 
     LaunchedEffect(Unit) {
         locationPermissionGranted = ContextCompat.checkSelfPermission(
-            context, Manifest.permission.ACCESS_FINE_LOCATION
+            context, Manifest.permission.ACCESS_COARSE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
 
         notificationPermissionGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -125,10 +125,7 @@ fun OnboardingScreen(
             onAction = {
                 if (!locationPermissionGranted) {
                     locationPermissionLauncher.launch(
-                        arrayOf(
-                            Manifest.permission.ACCESS_FINE_LOCATION,
-                            Manifest.permission.ACCESS_COARSE_LOCATION
-                        )
+                        arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION)
                     )
                 }
             },

@@ -28,7 +28,7 @@ object NetworkModule {
     fun provideOkHttpClient(@ApplicationContext context: android.content.Context): OkHttpClient {
         val logging = HttpLoggingInterceptor().apply {
             level = if (com.vayu.weather.BuildConfig.DEBUG)
-                HttpLoggingInterceptor.Level.BODY
+                HttpLoggingInterceptor.Level.BASIC
             else
                 HttpLoggingInterceptor.Level.NONE
         }

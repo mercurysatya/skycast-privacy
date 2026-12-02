@@ -142,7 +142,7 @@ fun SkyCastHomeScreen(
     val context = LocalContext.current
     val isLocationError = state.error?.contains("Location", ignoreCase = true) == true
     val missingPermission = isLocationError && ContextCompat.checkSelfPermission(
-        context, Manifest.permission.ACCESS_FINE_LOCATION
+        context, Manifest.permission.ACCESS_COARSE_LOCATION
     ) != PackageManager.PERMISSION_GRANTED && ContextCompat.checkSelfPermission(
         context, Manifest.permission.ACCESS_COARSE_LOCATION
     ) != PackageManager.PERMISSION_GRANTED
@@ -162,10 +162,7 @@ fun SkyCastHomeScreen(
             modifier = modifier,
             showGrantPermission = missingPermission,
             onGrantPermission = {
-                permissionLauncher.launch(arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                ))
+                permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION))
             }
         )
         else -> SkyCastHomeContent(

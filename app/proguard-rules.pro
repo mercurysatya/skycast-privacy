@@ -58,6 +58,7 @@
 # AdMob — the SDK uses reflection on its own classes; without these the
 # SDK throws NoSuchMethodError in release.
 -keep class com.google.android.gms.ads.** { *; }
+-keep class com.google.android.libraries.ads.mobile.sdk.** { *; }
 -keep class * { @com.google.android.gms.ads.* *; }
 
 # Firebase — the SDK reads its own annotations at runtime.

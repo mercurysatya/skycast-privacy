@@ -52,6 +52,7 @@ val hasSigningConfig = keyProps["storePassword"]?.isNotEmpty() == true &&
 android {
     namespace = "com.vayu.weather"
     compileSdk = 37
+    compileSdkMinor = 1
     
     buildFeatures {
         buildConfig = true
@@ -66,6 +67,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         manifestPlaceholders["ADMOB_APP_ID"] = admobAppId
+        buildConfigField("String", "ADMOB_APP_ID", "\"$admobAppId\"")
     }
 
     compileOptions {
@@ -94,12 +96,34 @@ android {
 
     buildTypes {
         debug {
+            // ── DEBUG: Google official demo IDs only — NEVER production IDs ──
             isMinifyEnabled = false
             isShrinkResources = false
             buildConfigField("Boolean", "DEBUG", "true")
+            // Official Google demo ad unit IDs for development testing
             buildConfigField("String", "ADMOB_BANNER_ID", "\"ca-app-pub-3940256099942544/6300978111\"")
             buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"ca-app-pub-3940256099942544/1033173712\"")
             buildConfigField("String", "ADMOB_REWARDED_ID", "\"ca-app-pub-3940256099942544/5224354917\"")
+        }
+        create("qa") {
+            // ── QA: Demo IDs; production ads remain disabled ──────────────────
+            // The qa build type is used for pre-release validation on real
+            // devices. It uses Google demo ad unit IDs so QA engineers can
+            // verify banner/interstitial/rewarded behaviour without touching
+            // production ad units.
+            //
+            // The "Test Ad" label must be visible on every ad before
+            // any interaction is performed. If "Test Ad" is not shown,
+            // STOP immediately and do not interact with the advertisement.
+            initWith(getByName("debug"))
+            isMinifyEnabled = false
+            isShrinkResources = false
+            buildConfigField("Boolean", "DEBUG", "true")
+            // Official Google demo ad unit IDs — identical to debug
+            buildConfigField("String", "ADMOB_BANNER_ID", "\"ca-app-pub-3940256099942544/6300978111\"")
+            buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"ca-app-pub-3940256099942544/1033173712\"")
+            buildConfigField("String", "ADMOB_REWARDED_ID", "\"ca-app-pub-3940256099942544/5224354917\"")
+            matchingFallbacks += listOf("debug")
         }
         release {
             // Fail the release build if no production AdMob IDs are provided.
@@ -200,10 +224,10 @@ dependencies {
 
     implementation(libs.mpAndroidChart)
     implementation(libs.mapLibreCompose)
-    runtimeOnly("org.maplibre.compose:maplibre-compose-runtime-opengl-android:0.15.0")
+    runtimeOnly(libs.mapLibreComposeRuntime)
     implementation(libs.androidx.glance.appwidget)
     implementation(libs.androidx.glance.material3)
-    implementation(libs.play.services.ads)
+    implementation(libs.gma.next.gen)
     implementation(libs.play.billing)
     implementation(libs.androidx.lifecycle.runtime.ktx)
 
@@ -212,7 +236,7 @@ dependencies {
     implementation("com.google.firebase:firebase-config")
     implementation("com.google.firebase:firebase-appcheck")
 
-    implementation("com.google.android.ump:user-messaging-platform:4.0.0")
+    implementation(libs.user.messaging.platform)
 
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.viewmodel.navigation3)
@@ -235,11 +259,10 @@ dependencies {
     testImplementation(libs.androidx.junit)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
-    testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
-    testImplementation("org.junit.vintage:junit-vintage-engine:5.10.2")
+    testImplementation("org.junit.jupiter:junit-jupiter:6.1.3")
+    testImplementation("org.junit.vintage:junit-vintage-engine:6.1.3")
     testImplementation("org.mockito.kotlin:mockito-kotlin:5.2.1")
-    testImplementation("org.mockito:mockito-core:5.23.0")
+    testImplementation("org.mockito:mockito-core:5.24.0")
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)

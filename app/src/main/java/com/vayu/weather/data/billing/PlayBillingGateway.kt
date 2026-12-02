@@ -203,7 +203,8 @@ class PlayBillingGateway @Inject constructor(
             )
         }
         return subsOffers.mapNotNull { offer ->
-            val token = offer.offerToken ?: return@mapNotNull null
+            if (offer.offerToken.isBlank()) return@mapNotNull null
+            val token = offer.offerToken
             val phase = offer.pricingPhases.pricingPhaseList.firstOrNull()
             BillingOffer(
                 productId = productId,

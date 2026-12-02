@@ -125,21 +125,21 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.roundToInt
 import org.maplibre.compose.camera.CameraPosition
-import org.maplibre.compose.camera.rememberCameraState
 import org.maplibre.compose.expressions.dsl.const
 import org.maplibre.compose.expressions.value.LineCap
 import org.maplibre.compose.expressions.value.LineJoin
+import org.maplibre.compose.interaction.ClickResult
+import org.maplibre.compose.interaction.MapInteractions
 import org.maplibre.compose.layers.CircleLayer
 import org.maplibre.compose.layers.LineLayer
 import org.maplibre.compose.layers.RasterLayer
-import org.maplibre.compose.map.GestureOptions
-import org.maplibre.compose.map.MapOptions
+import org.maplibre.compose.map.CameraConstraints
+import org.maplibre.compose.map.LocalViewport
+import org.maplibre.compose.map.MapState
 import org.maplibre.compose.map.MaplibreMap
-import org.maplibre.compose.util.ClickResult
-import org.maplibre.compose.map.RenderOptions
-import org.maplibre.compose.sources.TileSetOptions
+import org.maplibre.compose.map.rememberMapState
 import org.maplibre.compose.sources.rememberGeoJsonSource
-import org.maplibre.compose.sources.rememberRasterSource
+import org.maplibre.compose.sources.rememberRasterTileSource
 import org.maplibre.compose.style.BaseStyle
 import org.maplibre.spatialk.geojson.Position
 
@@ -206,81 +206,6 @@ fun WeatherMapScreen(
         mapViewModel.refreshFavoritePins()
     }
 
-    val cameraState = rememberCameraState(
-        firstPosition = CameraPosition(
-            target = Position(latitude = 20.0, longitude = 0.0),
-            zoom = clampZoom(DEFAULT_ZOOM.toDouble())
-        )
-    )
-
-    LaunchedEffect(userLocation) {
-        userLocation?.let { loc ->
-            cameraState.position = CameraPosition(
-                target = Position(latitude = loc.latitude, longitude = loc.longitude),
-                zoom = clampZoom(DEFAULT_ZOOM.toDouble()),
-                tilt = mapTilt.degrees.toDouble()
-            )
-            mapViewModel.onBoundsChanged(loc.latitude, loc.longitude)
-        }
-    }
-
-    // Navigate camera when search finds a city
-    LaunchedEffect(searchNavigateTo) {
-        searchNavigateTo?.let { (lat, lon) ->
-            cameraState.position = CameraPosition(
-                target = Position(latitude = lat, longitude = lon),
-                zoom = clampZoom(10.0),
-                bearing = cameraState.position.bearing,
-                tilt = mapTilt.degrees.toDouble()
-            )
-            mapViewModel.onBoundsChanged(lat, lon)
-            mapViewModel.consumeSearchNavigate()
-            showSearch = false
-            searchQuery = ""
-        }
-    }
-
-    // Apply tilt changes when user taps Tilt FAB item
-    LaunchedEffect(mapTilt) {
-        cameraState.position = CameraPosition(
-            target = cameraState.position.target,
-            zoom = cameraState.position.zoom,
-            bearing = cameraState.position.bearing,
-            tilt = mapTilt.degrees.toDouble()
-        )
-    }
-
-    val viewport = cameraState.viewport
-    val overlayBounds = remember(viewport) {
-        viewport?.let { gridBounds(it.visibleBoundingBox) }
-    }
-
-    // Keep the "conditions at map center" mini-card and the alert chips in
-    // sync when the user pans/zooms. Previously onBoundsChanged fired only on
-    // programmatic camera moves, so the card showed stale weather while
-    // presenting itself as the map-center conditions.
-    LaunchedEffect(cameraState.position.target, cameraState.position.zoom) {
-        val target = cameraState.position.target
-        // Skip the untouched first position (20°N, 0°) — it would fire a
-        // pointless request over the Atlantic before the camera moves.
-        if (target.latitude == 20.0 && target.longitude == 0.0) return@LaunchedEffect
-        kotlinx.coroutines.delay(700) // debounce while the user drags
-        mapViewModel.onBoundsChanged(target.latitude, target.longitude)
-    }
-
-    // Sample the temperature/wind grid from the visible viewport whenever the
-    // overlay is active or the camera settles after a pan/zoom. Using the map's
-    // own bounding box keeps all five samples on screen at every zoom level.
-    LaunchedEffect(radarState.overlayType, overlayBounds) {
-        val bounds = overlayBounds
-        if (bounds != null &&
-            (radarState.overlayType == OverlayType.TEMPERATURE || radarState.overlayType == OverlayType.WIND)
-        ) {
-            kotlinx.coroutines.delay(700)
-            mapViewModel.loadGridData(bounds.centerLat, bounds.centerLon, bounds.spanLat, bounds.spanLon)
-        }
-    }
-
     val radarTileUrl = remember(radarState) {
         radarState.currentPath?.let { "${radarState.tileHost}$it/256/{z}/{x}/{y}/${radarState.colorScheme.id}/1_1.png" }
     }
@@ -311,18 +236,169 @@ fun WeatherMapScreen(
             BaseStyle.Uri(selectedBaseMap.styleUrl)
         }
     }
-    val mapOptions = remember { MapOptions() }
 
-    val temperatureOverlay = remember(tempPoints) { temperatureOverlayData(tempPoints) }
-    val windOverlay = remember(windPoints, overlayBounds) {
-        val bounds = overlayBounds
-        windOverlayData(
-            windPoints,
-            windArrowLengthDegrees(
-                spanLat = bounds?.spanLat ?: 0.5,
-                spanLon = bounds?.spanLon ?: 0.5
+    val mapState = rememberMapState(
+        baseStyle = mapStyle,
+        initialCameraPosition = CameraPosition(
+            center = Position(latitude = 20.0, longitude = 0.0),
+            zoom = clampZoom(DEFAULT_ZOOM.toDouble())
+        )
+    ) {
+        // Radar overlay — key on URL forces source update during autoplay
+        // maxZoom bumped to 10 so radar tiles render at typical user zoom (10-14)
+        if (radarTileUrl != null && radarState.overlayType == OverlayType.RADAR) {
+            key(radarTileUrl) {
+                val src = rememberRasterTileSource(
+                    tiles = listOf(radarTileUrl),
+                    tileSize = 256
+                ) {
+                    minZoom = 0
+                    maxZoom = 10
+                }
+                RasterLayer(
+                    id = "radar",
+                    source = src,
+                    visible = true,
+                    minZoom = 0f,
+                    maxZoom = 10f,
+                    opacity = const(radarState.opacity)
+                )
+            }
+        }
+        // Cloud overlay
+        if (cloudTileUrl != null && radarState.overlayType == OverlayType.CLOUDS) {
+            key(cloudTileUrl) {
+                val src = rememberRasterTileSource(
+                    tiles = listOf(cloudTileUrl),
+                    tileSize = 256
+                ) {
+                    minZoom = 0
+                    maxZoom = 10
+                }
+                RasterLayer(
+                    id = "clouds",
+                    source = src,
+                    visible = true,
+                    minZoom = 0f,
+                    maxZoom = 10f,
+                    opacity = const(cloudState.opacity)
+                )
+            }
+        }
+        // Temperature overlay: one circle per grid sample, blurred so the
+        // coarse grid reads as a field. GeoJSON layers let MapLibre place
+        // the points, avoiding the lat/lon → screen projection problem.
+        if (radarState.overlayType == OverlayType.TEMPERATURE && tempPoints.isNotEmpty()) {
+            val temperatureOverlay = remember(tempPoints) { temperatureOverlayData(tempPoints) }
+            val source = rememberGeoJsonSource(temperatureOverlay)
+            CircleLayer(
+                id = "temperature-overlay",
+                source = source,
+                opacity = const(0.45f),
+                color = temperatureColorExpression(),
+                radius = const(100.dp),
+                blur = const(0.8f)
+            )
+        }
+        // Wind overlay: one arrow per grid sample, coloured by speed.
+        if (radarState.overlayType == OverlayType.WIND && windPoints.isNotEmpty()) {
+            val visibleBounds = LocalViewport.current?.visibleBounds?.toBoundingBox()
+            val bounds = visibleBounds?.let { gridBounds(it) }
+            val windOverlay = remember(windPoints, bounds) {
+                windOverlayData(
+                    windPoints,
+                    windArrowLengthDegrees(
+                        spanLat = bounds?.spanLat ?: 0.5,
+                        spanLon = bounds?.spanLon ?: 0.5
+                    )
+                )
+            }
+            val source = rememberGeoJsonSource(windOverlay)
+            LineLayer(
+                id = "wind-overlay",
+                source = source,
+                opacity = const(0.9f),
+                color = windColorExpression(),
+                width = const(2.dp),
+                cap = const(LineCap.Round),
+                join = const(LineJoin.Round)
+            )
+        }
+    }
+
+    LaunchedEffect(userLocation) {
+        userLocation?.let { loc ->
+            mapState.setCameraPosition(
+                CameraPosition(
+                    center = Position(latitude = loc.latitude, longitude = loc.longitude),
+                    zoom = clampZoom(DEFAULT_ZOOM.toDouble()),
+                    pitch = mapTilt.degrees.toDouble()
+                )
+            )
+            mapViewModel.onBoundsChanged(loc.latitude, loc.longitude)
+        }
+    }
+
+    // Navigate camera when search finds a city
+    LaunchedEffect(searchNavigateTo) {
+        searchNavigateTo?.let { (lat, lon) ->
+            mapState.setCameraPosition(
+                CameraPosition(
+                    center = Position(latitude = lat, longitude = lon),
+                    zoom = clampZoom(10.0),
+                    bearing = mapState.cameraPosition.bearing,
+                    pitch = mapTilt.degrees.toDouble()
+                )
+            )
+            mapViewModel.onBoundsChanged(lat, lon)
+            mapViewModel.consumeSearchNavigate()
+            showSearch = false
+            searchQuery = ""
+        }
+    }
+
+    // Apply tilt changes when user taps Tilt FAB item
+    LaunchedEffect(mapTilt) {
+        val current = mapState.cameraPosition
+        mapState.setCameraPosition(
+            CameraPosition(
+                center = current.center,
+                zoom = current.zoom,
+                bearing = current.bearing,
+                pitch = mapTilt.degrees.toDouble()
             )
         )
+    }
+
+    val viewport = mapState.viewport
+    val overlayBounds = remember(viewport) {
+        viewport?.let { gridBounds(it.visibleBounds.toBoundingBox()) }
+    }
+
+    // Keep the "conditions at map center" mini-card and the alert chips in
+    // sync when the user pans/zooms. Previously onBoundsChanged fired only on
+    // programmatic camera moves, so the card showed stale weather while
+    // presenting itself as the map-center conditions.
+    LaunchedEffect(mapState.cameraPosition.center, mapState.cameraPosition.zoom) {
+        val center = mapState.cameraPosition.center
+        // Skip the untouched first position (20°N, 0°) — it would fire a
+        // pointless request over the Atlantic before the camera moves.
+        if (center.latitude == 20.0 && center.longitude == 0.0) return@LaunchedEffect
+        kotlinx.coroutines.delay(700) // debounce while the user drags
+        mapViewModel.onBoundsChanged(center.latitude, center.longitude)
+    }
+
+    // Sample the temperature/wind grid from the visible viewport whenever the
+    // overlay is active or the camera settles after a pan/zoom. Using the map's
+    // own bounding box keeps all five samples on screen at every zoom level.
+    LaunchedEffect(radarState.overlayType, overlayBounds) {
+        val bounds = overlayBounds
+        if (bounds != null &&
+            (radarState.overlayType == OverlayType.TEMPERATURE || radarState.overlayType == OverlayType.WIND)
+        ) {
+            kotlinx.coroutines.delay(700)
+            mapViewModel.loadGridData(bounds.centerLat, bounds.centerLon, bounds.spanLat, bounds.spanLon)
+        }
     }
 
     // Animated tilt
@@ -334,86 +410,26 @@ fun WeatherMapScreen(
 
     Box(modifier = modifier.fillMaxSize()) {
         // === MAP ===
-        // key on selectedBaseMap forces MaplibreMap to recreate when style changes
-        key(selectedBaseMap) {
         MaplibreMap(
             modifier = Modifier.fillMaxSize(),
-            cameraState = cameraState,
-            baseStyle = mapStyle,
-            zoomRange = MAP_MIN_ZOOM..MAP_MAX_ZOOM,
-            onMapLoadFailed = { Log.w(TAG, "Map load failed: $it") },
-            onMapClick = { point, _ ->
-                mapViewModel.onMapTap(point.latitude, point.longitude)
-                ClickResult.Consume
+            state = mapState,
+            cameraConstraints = CameraConstraints {
+                minZoom = MAP_MIN_ZOOM.toDouble()
+                maxZoom = MAP_MAX_ZOOM.toDouble()
             },
-            options = mapOptions
-        ) {
-            // Radar overlay — key on URL forces source update during autoplay
-            // maxZoom bumped to 10 so radar tiles render at typical user zoom (10-14)
-            if (radarTileUrl != null && radarState.overlayType == OverlayType.RADAR) {
-                key(radarTileUrl) {
-                    val src = rememberRasterSource(
-                        tiles = listOf(radarTileUrl),
-                        options = TileSetOptions(minZoom = 0, maxZoom = 10),
-                        tileSize = 256
-                    )
-                    RasterLayer(
-                        id = "radar",
-                        source = src,
-                        visible = true,
-                        minZoom = 0f,
-                        maxZoom = 10f,
-                        opacity = const(radarState.opacity)
-                    )
+            interactions = MapInteractions {
+                callbacks {
+                    click {
+                        onEvent { event ->
+                            event.position?.let { pos ->
+                                mapViewModel.onMapTap(pos.latitude, pos.longitude)
+                            }
+                            ClickResult.Consume
+                        }
+                    }
                 }
             }
-            // Cloud overlay
-            if (cloudTileUrl != null && radarState.overlayType == OverlayType.CLOUDS) {
-                key(cloudTileUrl) {
-                    val src = rememberRasterSource(
-                        tiles = listOf(cloudTileUrl),
-                        options = TileSetOptions(minZoom = 0, maxZoom = 10),
-                        tileSize = 256
-                    )
-                    RasterLayer(
-                        id = "clouds",
-                        source = src,
-                        visible = true,
-                        minZoom = 0f,
-                        maxZoom = 10f,
-                        opacity = const(cloudState.opacity)
-                    )
-                }
-            }
-            // Temperature overlay: one circle per grid sample, blurred so the
-            // coarse grid reads as a field. GeoJSON layers let MapLibre place
-            // the points, avoiding the lat/lon → screen projection problem.
-            if (radarState.overlayType == OverlayType.TEMPERATURE && tempPoints.isNotEmpty()) {
-                val source = rememberGeoJsonSource(temperatureOverlay)
-                CircleLayer(
-                    id = "temperature-overlay",
-                    source = source,
-                    opacity = const(0.45f),
-                    color = temperatureColorExpression(),
-                    radius = const(100.dp),
-                    blur = const(0.8f)
-                )
-            }
-            // Wind overlay: one arrow per grid sample, coloured by speed.
-            if (radarState.overlayType == OverlayType.WIND && windPoints.isNotEmpty()) {
-                val source = rememberGeoJsonSource(windOverlay)
-                LineLayer(
-                    id = "wind-overlay",
-                    source = source,
-                    opacity = const(0.9f),
-                    color = windColorExpression(),
-                    width = const(2.dp),
-                    cap = const(LineCap.Round),
-                    join = const(LineJoin.Round)
-                )
-            }
-        }
-        } // end key(selectedBaseMap)
+        )
 
         if (isLoading) CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
 
@@ -455,8 +471,7 @@ fun WeatherMapScreen(
             ) {
                 mapAlerts.take(2).forEach { alert ->
                     AlertZoneMarker(
-                        alert = alert,
-                        cameraState = cameraState
+                        alert = alert
                     )
                 }
                 if (mapAlerts.size > 2) {
@@ -483,12 +498,14 @@ fun WeatherMapScreen(
             // Zoom In
             SmallFloatingActionButton(
                 onClick = {
-                    val currentZoom = cameraState.position.zoom
-                    cameraState.position = CameraPosition(
-                        target = cameraState.position.target,
-                        zoom = clampZoom(currentZoom + 1.0),
-                        bearing = cameraState.position.bearing,
-                        tilt = cameraState.position.tilt
+                    val current = mapState.cameraPosition
+                    mapState.setCameraPosition(
+                        CameraPosition(
+                            center = current.center,
+                            zoom = clampZoom(current.zoom + 1.0),
+                            bearing = current.bearing,
+                            pitch = current.pitch
+                        )
                     )
                 },
                 containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
@@ -500,12 +517,14 @@ fun WeatherMapScreen(
             // Zoom Out
             SmallFloatingActionButton(
                 onClick = {
-                    val currentZoom = cameraState.position.zoom
-                    cameraState.position = CameraPosition(
-                        target = cameraState.position.target,
-                        zoom = clampZoom(currentZoom - 1.0),
-                        bearing = cameraState.position.bearing,
-                        tilt = cameraState.position.tilt
+                    val current = mapState.cameraPosition
+                    mapState.setCameraPosition(
+                        CameraPosition(
+                            center = current.center,
+                            zoom = clampZoom(current.zoom - 1.0),
+                            bearing = current.bearing,
+                            pitch = current.pitch
+                        )
                     )
                 },
                 containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
@@ -517,11 +536,14 @@ fun WeatherMapScreen(
             // Compass Reset
             SmallFloatingActionButton(
                 onClick = {
-                    cameraState.position = CameraPosition(
-                        target = cameraState.position.target,
-                        zoom = cameraState.position.zoom,
-                        bearing = 0.0,
-                        tilt = 0.0
+                    val current = mapState.cameraPosition
+                    mapState.setCameraPosition(
+                        CameraPosition(
+                            center = current.center,
+                            zoom = current.zoom,
+                            bearing = 0.0,
+                            pitch = 0.0
+                        )
                     )
                 },
                 containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
@@ -640,11 +662,14 @@ fun WeatherMapScreen(
             FavoriteCitiesStrip(
                 pins = favoritePins,
                 onCityTap = { pin ->
-                    cameraState.position = CameraPosition(
-                        target = Position(pin.city.latitude, pin.city.longitude),
-                        zoom = clampZoom(FAB_ZOOM.toDouble()),
-                        bearing = cameraState.position.bearing,
-                        tilt = cameraState.position.tilt
+                    val current = mapState.cameraPosition
+                    mapState.setCameraPosition(
+                        CameraPosition(
+                            center = Position(latitude = pin.city.latitude, longitude = pin.city.longitude),
+                            zoom = clampZoom(FAB_ZOOM.toDouble()),
+                            bearing = current.bearing,
+                            pitch = current.pitch
+                        )
                     )
                     mapViewModel.onBoundsChanged(pin.city.latitude, pin.city.longitude)
                 },
@@ -677,11 +702,13 @@ fun WeatherMapScreen(
                     MapFabItem(Icons.Rounded.MyLocation, "My Location") {
                         val loc = userLocation
                         if (loc != null) {
-                            cameraState.position = CameraPosition(
-                                target = Position(loc.latitude, loc.longitude),
-                                zoom = clampZoom(FAB_ZOOM.toDouble()),
-                                bearing = cameraState.position.bearing,
-                                tilt = mapTilt.degrees.toDouble()
+                            mapState.setCameraPosition(
+                                CameraPosition(
+                                    center = Position(latitude = loc.latitude, longitude = loc.longitude),
+                                    zoom = clampZoom(FAB_ZOOM.toDouble()),
+                                    bearing = mapState.cameraPosition.bearing,
+                                    pitch = mapTilt.degrees.toDouble()
+                                )
                             )
                             mapViewModel.onBoundsChanged(loc.latitude, loc.longitude)
                         } else {
@@ -691,11 +718,13 @@ fun WeatherMapScreen(
                                     val freshLoc = locationTracker.getCurrentLocation()
                                     freshLoc?.let { loc2 ->
                                         userLocation = loc2
-                                        cameraState.position = CameraPosition(
-                                            target = Position(loc2.latitude, loc2.longitude),
-                                            zoom = clampZoom(FAB_ZOOM.toDouble()),
-                                            bearing = cameraState.position.bearing,
-                                            tilt = mapTilt.degrees.toDouble()
+                                        mapState.setCameraPosition(
+                                            CameraPosition(
+                                                center = Position(latitude = loc2.latitude, longitude = loc2.longitude),
+                                                zoom = clampZoom(FAB_ZOOM.toDouble()),
+                                                bearing = mapState.cameraPosition.bearing,
+                                                pitch = mapTilt.degrees.toDouble()
+                                            )
                                         )
                                         mapViewModel.onBoundsChanged(loc2.latitude, loc2.longitude)
                                     }
@@ -710,7 +739,7 @@ fun WeatherMapScreen(
                     MapFabItem(Icons.Rounded.Layers, "Layers") { showLayerPanel = !showLayerPanel; fabExpanded = false }
                     MapFabItem(Icons.Rounded.Explore, "Tilt: ${mapTilt.label}") { mapViewModel.cycleTilt(); fabExpanded = false }
                     MapFabItem(Icons.Rounded.CloudQueue, "Legend") { showLegend = !showLegend; fabExpanded = false }
-                    MapFabItem(Icons.Rounded.Share, "Share") { scope.launch { shareMapScreenshot(context, cameraState, centerWeather) }; fabExpanded = false }
+                    MapFabItem(Icons.Rounded.Share, "Share") { scope.launch { shareMapScreenshot(context, mapState, centerWeather) }; fabExpanded = false }
                 }
             }
 
@@ -819,7 +848,6 @@ private fun MapGridStatusCard(
 @Composable
 private fun AlertZoneMarker(
     alert: MapWeatherAlert,
-    cameraState: org.maplibre.compose.camera.CameraState,
     modifier: Modifier = Modifier
 ) {
     val severityColor = when (alert.severity) {
@@ -919,7 +947,7 @@ private fun MapWeatherCard(info: MapWeatherInfo, onDismiss: () -> Unit, modifier
 
 // === Favorite Pin Overlay ===
 @Composable
-private fun FavoritePinOverlay(pin: MapFavoritePin, cameraState: Any, modifier: Modifier = Modifier) {
+private fun FavoritePinOverlay(pin: MapFavoritePin, modifier: Modifier = Modifier) {
     Box(modifier = modifier.padding(4.dp)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Card(shape = RoundedCornerShape(8.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)), elevation = CardDefaults.cardElevation(1.dp)) {
@@ -1346,7 +1374,7 @@ private fun RadarTimeSlider(
 // === Share Map Screenshot ===
 private suspend fun shareMapScreenshot(
     context: Context,
-    cameraState: org.maplibre.compose.camera.CameraState,
+    mapState: MapState,
     centerWeather: MapWeatherInfo?
 ) {
     withContext(Dispatchers.IO) {
@@ -1399,7 +1427,7 @@ private suspend fun shareMapScreenshot(
                 // Draw weather info
                 val temp = centerWeather?.temperature?.let { "${it.toInt()}°" } ?: ""
                 val condition = centerWeather?.let { mapWeatherDescription(it.weatherCode, it.isDay) } ?: ""
-                val pos = cameraState.position.target
+                val pos = mapState.cameraPosition.center
 
                 if (temp.isNotEmpty()) {
                     canvas.drawText("$temp  $condition", 24f, bitmap.height - 70f, textPaint)
